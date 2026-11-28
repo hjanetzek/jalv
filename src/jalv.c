@@ -1047,6 +1047,7 @@ jalv_init_nodes(LilvWorld* const world, JalvNodes* const nodes)
   nodes->midi_MidiEvent         = MAP_NODE(LV2_MIDI__MidiEvent);
   nodes->pg_group               = MAP_NODE(LV2_PORT_GROUPS__group);
   nodes->pprops_logarithmic     = MAP_NODE(LV2_PORT_PROPS__logarithmic);
+  nodes->pprops_notAutomatic    = MAP_NODE(LV2_PORT_PROPS__notAutomatic);
   nodes->pprops_notOnGUI        = MAP_NODE(LV2_PORT_PROPS__notOnGUI);
   nodes->pprops_rangeSteps      = MAP_NODE(LV2_PORT_PROPS__rangeSteps);
   nodes->pset_Preset            = MAP_NODE(LV2_PRESETS__Preset);
@@ -1828,6 +1829,11 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 		update_ui_title(jalv);
 		//jalv_print_ports(jalv, true, false);
 		jalv->unset_default = jalv->opts.unset_default;
+	} else if (sscanf(cmd, "save state %1023[^\n]", sym) == 1) {
+		jalv_command_save_state(jalv, sym);
+	} else if (sscanf(cmd, "load state %1023[^\n]", sym) == 1) {
+		jalv_command_load_state(jalv, sym);
+		update_ui_title(jalv);
 	} else if (sscanf(cmd, "save preset %1023[-a-zA-Z0-9_:/.%%#, ]", sym) == 1) {
 		jalv_command_save_preset(jalv,sym);
 		// Rebuild preset menu and update window title
@@ -1854,6 +1860,10 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 		        "  presetn URI       Set preset, never defaulting unset controls\n"
 		        "  save preset [BANK_URI,] LABEL\n"
 		        "                    Save preset (BANK_URI is optional)\n"
+		        "  save state DIR    Save the plugin state as a preset bundle in DIR\n"
+		        "                    (without notAutomatic port values)\n"
+		        "  load state PATH   Load a state saved with `save state'\n"
+		        "                    (PATH: the bundle directory or its state file)\n"
 		        "  set INDEX VALUE   Set control value by port index\n"
 		        "  set SYMBOL VALUE  Set control value by symbol\n"
 		        "  ui show|hide|toggle\n"

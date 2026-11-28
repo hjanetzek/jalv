@@ -373,3 +373,86 @@ jalv_command_load_preset(Jalv* jalv, char* sym)
 	jalv_apply_preset(jalv, preset);
 	lilv_node_free(preset);
 }
+
+// Like get_port_value(), but without the ports that hosts shouldn't save or
+// restore (pprops:notAutomatic), for `save state'
+static const void*
+get_port_value_automatic(const char* port_symbol,
+                         void*       user_data,
+                         uint32_t*   size,
+                         uint32_t*   type)
+{
+  Jalv*        jalv = (Jalv*)user_data;
+  struct Port* port = jalv_port_by_symbol(jalv, port_symbol);
+  if (port && lilv_port_has_property(
+                jalv->plugin, port->lilv_port, jalv->nodes.pprops_notAutomatic)) {
+    *size = *type = 0;
+    return NULL;
+  }
+  return get_port_value(port_symbol, user_data, size, type);
+}
+
+void
+jalv_command_save_state(Jalv* jalv, const char* dir)
+{
+  // The plugin's files (state:makePath) go into the bundle too
+  jalv->save_dir = jalv_strjoin(dir, "/");
+
+  LilvState* const state =
+    lilv_state_new_from_instance(jalv->plugin,
+                                 jalv->instance,
+                                 &jalv->map,
+                                 jalv->temp_dir,
+                                 dir,
+                                 dir,
+                                 dir,
+                                 get_port_value_automatic,
+                                 jalv,
+                                 LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE,
+                                 NULL);
+
+  const int ret = state ? lilv_state_save(jalv->world,
+                                          &jalv->map,
+                                          &jalv->unmap,
+                                          state,
+                                          NULL,
+                                          dir,
+                                          "state.ttl")
+                        : 1;
+  lilv_state_free(state);
+  free(jalv->save_dir);
+  jalv->save_dir = NULL;
+
+  if (ret) {
+    fprintf(stdout, "#STA> error saving state to %s\n", dir);
+  } else {
+    fprintf(stdout, "#STA> saved %s\n", dir);
+  }
+  fflush(stdout);
+}
+
+void
+jalv_command_load_state(Jalv* jalv, const char* path)
+{
+  // A bundle directory => its state.ttl
+  const size_t len  = strlen(path);
+  char*        file = NULL;
+  if (len > 4 && !strcmp(path + len - 4, ".ttl")) {
+    file = jalv_strdup(path);
+  } else {
+    file = jalv_strjoin(path, path[len - 1] == '/' ? "state.ttl" : "/state.ttl");
+  }
+
+  LilvState* const state =
+    lilv_state_new_from_file(jalv->world, &jalv->map, NULL, file);
+  if (!state) {
+    fprintf(stdout, "#STA> error loading state from %s\n", file);
+  } else {
+    jalv_apply_state(jalv, state);
+    lilv_state_free(jalv->preset);
+    jalv->preset = state;
+    fprintf(stdout, "#STA> loaded %s\n", file);
+  }
+  fflush(stdout);
+  free(file);
+}

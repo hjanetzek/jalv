@@ -74,6 +74,12 @@ jalv_command_save_preset(Jalv* jalv, char* sym);
 void
 jalv_command_load_preset(Jalv* jalv, char* sym);
 
+void
+jalv_command_save_state(Jalv* jalv, const char* dir);
+
+void
+jalv_command_load_state(Jalv* jalv, const char* path);
+
 int
 jalv_fix_symbol(char* symbol, const char* extra_allowed_chars);
 

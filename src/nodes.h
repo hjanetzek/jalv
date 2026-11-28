@@ -37,6 +37,7 @@ typedef struct {
   LilvNode* midi_MidiEvent;
   LilvNode* pg_group;
   LilvNode* pprops_logarithmic;
+  LilvNode* pprops_notAutomatic;
   LilvNode* pprops_notOnGUI;
   LilvNode* pprops_rangeSteps;
   LilvNode* pset_Preset;
