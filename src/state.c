@@ -249,6 +249,24 @@ jalv_apply_preset(Jalv* jalv, const LilvNode* preset)
   return 0;
 }
 
+// Like get_port_value(), but without the ports that hosts shouldn't save or
+// restore (pprops:notAutomatic): for presets and `save state'
+static const void*
+get_port_value_automatic(const char* port_symbol,
+                         void*       user_data,
+                         uint32_t*   size,
+                         uint32_t*   type)
+{
+  Jalv*        jalv = (Jalv*)user_data;
+  struct Port* port = jalv_port_by_symbol(jalv, port_symbol);
+  if (port && lilv_port_has_property(
+                jalv->plugin, port->lilv_port, jalv->nodes.pprops_notAutomatic)) {
+    *size = *type = 0;
+    return NULL;
+  }
+  return get_port_value(port_symbol, user_data, size, type);
+}
+
 int
 jalv_save_preset(Jalv*       jalv,
                  const char* dir,
@@ -264,7 +282,7 @@ jalv_save_preset(Jalv*       jalv,
                                  dir,
                                  dir,
                                  dir,
-                                 get_port_value,
+                                 get_port_value_automatic,
                                  jalv,
                                  LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE,
                                  NULL);
@@ -293,7 +311,7 @@ jalv_save_bank_preset(Jalv*  jalv,
 	LilvState* const state = lilv_state_new_from_instance(
 		jalv->plugin, jalv->instance, &jalv->map,
 		jalv->temp_dir, dir, dir, dir,
-		get_port_value, jalv,
+		get_port_value_automatic, jalv,
 		LV2_STATE_IS_POD|LV2_STATE_IS_PORTABLE, NULL);
 
 	if (label_preset) {
@@ -372,24 +390,6 @@ jalv_command_load_preset(Jalv* jalv, char* sym)
 	lilv_world_load_resource(jalv->world, preset);
 	jalv_apply_preset(jalv, preset);
 	lilv_node_free(preset);
-}
-
-// Like get_port_value(), but without the ports that hosts shouldn't save or
-// restore (pprops:notAutomatic), for `save state'
-static const void*
-get_port_value_automatic(const char* port_symbol,
-                         void*       user_data,
-                         uint32_t*   size,
-                         uint32_t*   type)
-{
-  Jalv*        jalv = (Jalv*)user_data;
-  struct Port* port = jalv_port_by_symbol(jalv, port_symbol);
-  if (port && lilv_port_has_property(
-                jalv->plugin, port->lilv_port, jalv->nodes.pprops_notAutomatic)) {
-    *size = *type = 0;
-    return NULL;
-  }
-  return get_port_value(port_symbol, user_data, size, type);
 }
 
 void
