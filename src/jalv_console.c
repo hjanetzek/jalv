@@ -96,6 +96,10 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
   int a          = 1;
 
   opts->preset_path = jalv_get_working_dir();
+  // The console has no generic UI: a notOnGUI port is a control as any other (set / get by its
+  // index or symbol, its value printed and saved), the hint is for GUIs. Without this the host
+  // couldn't set such ports at all (zynthian: "unknown control").
+  opts->show_hidden = true;
 
   for (; a < *argc && (*argv)[a][0] == '-'; ++a) {
     if ((*argv)[a][1] == 'h') {
