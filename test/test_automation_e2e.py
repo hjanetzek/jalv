@@ -299,8 +299,10 @@ def run(args):
                  pm and max(abs(e) for e in pm) <= tol, str(pm))
     bs = rec.client.blocksize
     cm = errors["ctl_mono"]
-    checks.check("MONOTONIC SET: ctl at its block's start (or the next, at a block edge)",
-                 cm and all(e in (0, bs) for e in cm), str(cm))
+    # (the neighbour block when F is within our estimate's error of a block edge)
+    checks.check("MONOTONIC SET: ctl at its block's start (or a neighbour's, at a block edge)",
+                 cm and all(e in (0, bs, -bs) for e in cm) and sum(e != 0 for e in cm) <= len(cm) // 3,
+                 str(cm))
     summary["errors"] = errors
 
     # 3. RAMP: ctl 0 -> 1000 in 200 ms from F; at each block start the linear value
@@ -389,7 +391,18 @@ def run(args):
 
     rec.recording = False
     summary["xruns"] = rec.xruns
-    checks.check("no xruns", rec.xruns == 0, str(rec.xruns))
+    if args.jackd_log:
+        # jackd2 names the client that wasn't finished: this Python recorder's late cycles
+        # (its callback runs Python code) are not jalv's
+        with open(args.jackd_log, errors="replace") as f:
+            log = f.read()
+        jalv_xruns = log.count(f"XRun: client = {jalv.jack_name} ")
+        summary["xruns_jalv"] = jalv_xruns
+        summary["xruns_recorder"] = log.count(f"XRun: client = {rec.client.name} ")
+        checks.check("no xruns caused by jalv", jalv_xruns == 0,
+                     f"jalv {jalv_xruns}, recorder {summary['xruns_recorder']}, all {rec.xruns}")
+    else:
+        checks.check("no xruns", rec.xruns == 0, str(rec.xruns))
     jalv.stop()
     rc = jalv.proc.returncode
     checks.check("jalv exits cleanly", rc == 0, str(rc))
@@ -418,6 +431,7 @@ def main():
     parser.add_argument("--server", default=os.environ.get("TPI_SERVER", "unknown"),
                         help="a label for the summary (jackd2, pipewire-jack)")
     parser.add_argument("--repeat", type=int, default=10)
+    parser.add_argument("--jackd-log", help="jackd2's output: count the xruns jalv caused (not the recorder's)")
     parser.add_argument("--json", help="write the summary to this file")
     args = parser.parse_args()
     summary = run(args)
