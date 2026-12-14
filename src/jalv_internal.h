@@ -77,7 +77,9 @@ struct JalvImpl {
   ZixSem            symap_lock;   ///< Lock for URI map
   JalvBackend*      backend;      ///< Audio system backend
   ZixRing*          ui_to_plugin; ///< Port events from UI
-  ZixRing*          plugin_to_ui; ///< Port events from plugin
+  ZixRing*          plugin_to_ui; ///< Port events from plugin (written by the process thread only)
+  ZixRing*          host_to_ui;   ///< Port events for the UI from other threads (command line, state)
+  pthread_mutex_t   ring_write_lock; ///< Serialises the writers of ui_to_plugin and host_to_ui
   ZixRing*          ctr_ring;     ///< #CTR> lines from the process thread, printed by ctr_thread
   ZixSem            ctr_sem;      ///< Posted when ctr_ring has data (or to end ctr_thread)
   pthread_t         ctr_thread;   ///< Prints what the process thread queues in ctr_ring
@@ -232,6 +234,16 @@ jalv_write_control(Jalv*    jalv,
                    ZixRing* target,
                    uint32_t port_index,
                    float    value);
+
+/**
+   Tell the UI about a control port value set outside the process thread.
+
+   The command line and state restore use this instead of writing
+   plugin_to_ui, whose only writer must be the process thread (a zix ring has
+   one writer). Does nothing without a UI.
+*/
+void
+jalv_write_ui_control(Jalv* jalv, uint32_t port_index, float value);
 
 void
 jalv_dump_atom(Jalv*           jalv,

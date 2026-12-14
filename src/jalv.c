@@ -727,17 +727,39 @@ jalv_write_control_change(Jalv* const       jalv,
                           const void* const body,
                           const uint32_t    body_size)
 {
-  ZixRingTransaction tx = zix_ring_begin_write(target);
+  // A zix ring has one writer. plugin_to_ui's is the process thread (no lock
+  // there); ui_to_plugin and host_to_ui have several non-realtime writers (the
+  // command line thread, the UI thread, state restore), serialised here
+  const bool locked = target != jalv->plugin_to_ui;
+  if (locked) {
+    pthread_mutex_lock(&jalv->ring_write_lock);
+  }
+
+  int                ret = 0;
+  ZixRingTransaction tx  = zix_ring_begin_write(target);
   if (zix_ring_amend_write(target, &tx, header, header_size) ||
       zix_ring_amend_write(target, &tx, body, body_size)) {
     jalv_log(JALV_LOG_ERR,
              target == jalv->plugin_to_ui ? "Plugin => UI buffer overflow"
+             : target == jalv->host_to_ui ? "Host => UI buffer overflow"
                                           : "UI => Plugin buffer overflow");
-    return -1;
+    ret = -1;
+  } else {
+    zix_ring_commit_write(target, &tx);
   }
 
-  zix_ring_commit_write(target, &tx);
-  return 0;
+  if (locked) {
+    pthread_mutex_unlock(&jalv->ring_write_lock);
+  }
+  return ret;
+}
+
+void
+jalv_write_ui_control(Jalv* const jalv, const uint32_t port_index, const float value)
+{
+  if (jalv->has_ui && jalv->host_to_ui) {
+    jalv_write_control(jalv, jalv->host_to_ui, port_index, value);
+  }
 }
 
 int
@@ -830,6 +852,9 @@ jalv_run(Jalv* jalv, uint32_t nframes)
   return send_ui_updates;
 }
 
+static void
+jalv_emit_ui_events(Jalv* jalv, ZixRing* ring);
+
 int
 jalv_update(Jalv* jalv)
 {
@@ -841,12 +866,26 @@ jalv_update(Jalv* jalv)
 
   //printf("UPDATE: PLUGIN => UI\n");
 
-  // Emit UI events
+  // Emit UI events: those of other threads first (they were set before the plugin's
+  // reply to them), then the plugin's
+  jalv_emit_ui_events(jalv, jalv->host_to_ui);
+  jalv_emit_ui_events(jalv, jalv->plugin_to_ui);
+
+  return 1;
+}
+
+static void
+jalv_emit_ui_events(Jalv* const jalv, ZixRing* const ring)
+{
+  if (!ring) {
+    return;
+  }
+
   ControlChange ev;
-  const size_t  space = zix_ring_read_space(jalv->plugin_to_ui);
+  const size_t  space = zix_ring_read_space(ring);
   for (size_t i = 0; i + sizeof(ev) < space; i += sizeof(ev) + ev.size) {
     // Read event header to get the size
-    zix_ring_read(jalv->plugin_to_ui, &ev, sizeof(ev));
+    zix_ring_read(ring, &ev, sizeof(ev));
 
 	//printf("EVENT INDEX %d, size=%d, prot=%d\n", ev.index, ev.size, ev.protocol);
 
@@ -855,7 +894,7 @@ jalv_update(Jalv* jalv)
     void* const buf    = jalv->ui_event_buf;
 
     // Read event body
-    zix_ring_read(jalv->plugin_to_ui, buf, ev.size);
+    zix_ring_read(ring, buf, ev.size);
 
     if (ev.protocol == jalv->urids.atom_eventTransfer) {
       jalv_dump_atom(jalv, stdout, "Plugin => UI", (const LV2_Atom*)buf, 35);
@@ -878,8 +917,6 @@ jalv_update(Jalv* jalv)
     }
     */
   }
-
-  return 1;
 }
 
 //-----------------------------------------------------------------------------
@@ -1589,8 +1626,10 @@ jalv_open(Jalv* const jalv, int* argc, char*** argv)
   // Create Plugin <=> UI communication buffers
   jalv->ui_to_plugin = zix_ring_new(NULL, jalv->opts.buffer_size);
   jalv->plugin_to_ui = zix_ring_new(NULL, jalv->opts.buffer_size);
+  jalv->host_to_ui   = zix_ring_new(NULL, jalv->opts.buffer_size);
   zix_ring_mlock(jalv->ui_to_plugin);
   zix_ring_mlock(jalv->plugin_to_ui);
+  pthread_mutex_init(&jalv->ring_write_lock, NULL);
 
   // The process thread queues the #CTR> lines of the plugin's patch:Set
   // notifications; this thread prints them
@@ -1789,6 +1828,7 @@ jalv_close(Jalv* const jalv)
   free(jalv->ports);
   zix_ring_free(jalv->ui_to_plugin);
   zix_ring_free(jalv->plugin_to_ui);
+  zix_ring_free(jalv->host_to_ui);
   zix_ring_free(jalv->ctr_ring);
   if (jalv->ctr_ring) {
     zix_sem_destroy(&jalv->ctr_sem);
@@ -1898,8 +1938,8 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 			if (matches == 2) {
 				//jalv->ports[index].control = value;
 				jalv_set_control(jalv, control, sizeof(float), jalv->urids.atom_Float, &value);
-				if (jalv->has_ui) {
-					jalv_write_control(jalv, jalv->plugin_to_ui, control->index, value);
+				if (control->type == PORT) {
+					jalv_write_ui_control(jalv, control->index, value);
 				}
 				//jalv_print_control(jalv, control, value);
 			} else if (matches == 1) {
@@ -1919,8 +1959,8 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 			if (control) {
 				if (matches == 2) {
 			  		jalv_set_control(jalv, control, sizeof(float), jalv->urids.atom_Float, &value);
-			  		if (jalv->has_ui) {
-						jalv_write_control(jalv, jalv->plugin_to_ui, control->index, value);
+			  		if (control->type == PORT) {
+						jalv_write_ui_control(jalv, control->index, value);
 			  		}
 			  		//jalv_print_control(jalv, control, value);
         } else if (matches == 1) {
@@ -1945,8 +1985,8 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 		if (control) {
 			if (matches == 2) {
 				jalv_set_control(jalv, control, sizeof(float), jalv->urids.atom_Float, &value);
-				if (jalv->has_ui) {
-					jalv_write_control(jalv, jalv->plugin_to_ui, control->index, value);
+				if (control->type == PORT) {
+					jalv_write_ui_control(jalv, control->index, value);
 				}
 				//jalv_print_control(jalv, control, value);
 			} else if (matches == 1) {

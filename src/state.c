@@ -133,10 +133,8 @@ set_port_fvalue(Jalv *jalv,
     jalv_write_control(jalv, jalv->ui_to_plugin, port->index, fvalue);
   }
 
-  if (jalv->has_ui) {
-    // Update UI (as if from plugin)
-    jalv_write_control(jalv, jalv->plugin_to_ui, port->index, fvalue);
-  }
+  // Update UI (as if from plugin; not through plugin_to_ui, the process thread's)
+  jalv_write_ui_control(jalv, port->index, fvalue);
 
   port->is_set = true;
 

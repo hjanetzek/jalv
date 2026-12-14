@@ -105,6 +105,7 @@ start_ui_updates(Jalv* jalv)
   // Drop what the plugin sent before the UI was hidden (nothing writes to the
   // ring while has_ui is false): the current values follow
   zix_ring_skip(jalv->plugin_to_ui, zix_ring_read_space(jalv->plugin_to_ui));
+  zix_ring_skip(jalv->host_to_ui, zix_ring_read_space(jalv->host_to_ui));
   jalv->has_ui = true;
   jalv_init_ui(jalv);
 
