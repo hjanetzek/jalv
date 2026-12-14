@@ -882,6 +882,133 @@ jalv_update(Jalv* jalv)
   return 1;
 }
 
+//-----------------------------------------------------------------------------
+// #CTR> lines of the process thread
+//-----------------------------------------------------------------------------
+
+/// A #CTR> line queued by the process thread: followed by size bytes, a float
+/// or (is_path) a path with its terminating null
+typedef struct {
+  uint32_t control_index;
+  uint32_t is_path;
+  uint32_t size;
+} CtrRecord;
+
+#define CTR_RING_SIZE 65536U
+#define CTR_PATH_MAX 4096U
+
+void
+jalv_queue_ctr(Jalv* const       jalv,
+               const ControlID*  control,
+               const float       value,
+               const char* const path)
+{
+  if (!jalv->ctr_ring) {
+    return;
+  }
+
+  CtrRecord rec = {control->control_index, path != NULL, sizeof(float)};
+  const void* body = &value;
+  if (path) {
+    // A longer path can't be printed (and isn't one): drop it, as a full ring
+    rec.size = (uint32_t)strnlen(path, CTR_PATH_MAX) + 1U;
+    body     = path;
+    if (rec.size > CTR_PATH_MAX) {
+      ++jalv->ctr_dropped;
+      return;
+    }
+  }
+
+  ZixRingTransaction tx = zix_ring_begin_write(jalv->ctr_ring);
+  if (zix_ring_amend_write(jalv->ctr_ring, &tx, &rec, sizeof(rec)) ||
+      zix_ring_amend_write(jalv->ctr_ring, &tx, body, rec.size)) {
+    ++jalv->ctr_dropped;
+    return;
+  }
+  zix_ring_commit_write(jalv->ctr_ring, &tx);
+  zix_sem_post(&jalv->ctr_sem);
+}
+
+/// Print what the process thread queued (ctr_thread only)
+static void
+jalv_print_queued_ctr(Jalv* const jalv)
+{
+  CtrRecord rec;
+  char      body[CTR_PATH_MAX];
+  while (zix_ring_read_space(jalv->ctr_ring) >= sizeof(rec)) {
+    if (zix_ring_read(jalv->ctr_ring, &rec, sizeof(rec)) != sizeof(rec) ||
+        rec.size > sizeof(body) ||
+        zix_ring_read(jalv->ctr_ring, body, rec.size) != rec.size) {
+      jalv_log(JALV_LOG_ERR, "Corrupt #CTR> ring\n");
+      zix_ring_reset(jalv->ctr_ring);
+      return;
+    }
+    if (rec.control_index >= jalv->controls.n_controls) {
+      continue;
+    }
+    const ControlID* const control = jalv->controls.controls[rec.control_index];
+    if (rec.is_path) {
+      body[rec.size - 1] = '\0';
+      jalv_print_control_path(jalv, control, body);
+    } else {
+      float value = 0.0f;
+      memcpy(&value, body, sizeof(value));
+      jalv_print_control(jalv, control, value);
+    }
+  }
+}
+
+static void*
+jalv_ctr_thread_func(void* const arg)
+{
+  Jalv* const jalv    = (Jalv*)arg;
+  uint32_t    dropped = 0U;
+  while (true) {
+    // Woken by each queued line; the timeout only bounds a missed wake-up
+    zix_sem_timed_wait(&jalv->ctr_sem, 0U, 100000000U);
+    jalv_print_queued_ctr(jalv);
+    const uint32_t now_dropped = jalv->ctr_dropped;
+    if (now_dropped != dropped) {
+      jalv_log(JALV_LOG_WARNING,
+               "%u #CTR> lines dropped (process => print ring full)\n",
+               now_dropped - dropped);
+      dropped = now_dropped;
+    }
+    if (jalv->ctr_exit) {
+      break;
+    }
+  }
+  return NULL;
+}
+
+void
+jalv_ctr_thread_start(Jalv* const jalv)
+{
+  jalv->ctr_ring = zix_ring_new(NULL, CTR_RING_SIZE);
+  zix_ring_mlock(jalv->ctr_ring);
+  zix_sem_init(&jalv->ctr_sem, 0);
+  jalv->ctr_exit = false;
+  if (pthread_create(&jalv->ctr_thread, NULL, jalv_ctr_thread_func, jalv)) {
+    jalv_log(JALV_LOG_ERR, "Failed to start the #CTR> print thread\n");
+    zix_ring_free(jalv->ctr_ring);
+    jalv->ctr_ring = NULL;
+    return;
+  }
+  jalv->ctr_running = true;
+}
+
+void
+jalv_ctr_thread_stop(Jalv* const jalv)
+{
+  // Called once the process thread is stopped: what it queued is printed, then the thread ends
+  if (jalv->ctr_running) {
+    jalv->ctr_exit = true;
+    zix_sem_post(&jalv->ctr_sem);
+    pthread_join(jalv->ctr_thread, NULL);
+    jalv->ctr_running = false;
+  }
+}
+
 static bool
 jalv_apply_control_arg(Jalv* jalv, const char* s)
 {
@@ -1465,6 +1592,10 @@ jalv_open(Jalv* const jalv, int* argc, char*** argv)
   zix_ring_mlock(jalv->ui_to_plugin);
   zix_ring_mlock(jalv->plugin_to_ui);
 
+  // The process thread queues the #CTR> lines of the plugin's patch:Set
+  // notifications; this thread prints them
+  jalv_ctr_thread_start(jalv);
+
   // Build feature list for passing to plugins
   const LV2_Feature* const features[] = {&jalv->features.map_feature,
                                          &jalv->features.unmap_feature,
@@ -1622,6 +1753,9 @@ jalv_stop(Jalv* const jalv)
     jalv_backend_close(jalv);
   }
 
+  // Print what the process thread queued last, and end the print thread
+  jalv_ctr_thread_stop(jalv);
+
   // Terminate the worker
   jalv_worker_exit(jalv->worker);
 
@@ -1655,6 +1789,10 @@ jalv_close(Jalv* const jalv)
   free(jalv->ports);
   zix_ring_free(jalv->ui_to_plugin);
   zix_ring_free(jalv->plugin_to_ui);
+  zix_ring_free(jalv->ctr_ring);
+  if (jalv->ctr_ring) {
+    zix_sem_destroy(&jalv->ctr_sem);
+  }
   for (LilvNode** n = (LilvNode**)&jalv->nodes; *n; ++n) {
     lilv_node_free(*n);
   }

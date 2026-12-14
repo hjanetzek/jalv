@@ -38,6 +38,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <pthread.h>
 
 JALV_BEGIN_DECLS
 
@@ -77,6 +78,12 @@ struct JalvImpl {
   JalvBackend*      backend;      ///< Audio system backend
   ZixRing*          ui_to_plugin; ///< Port events from UI
   ZixRing*          plugin_to_ui; ///< Port events from plugin
+  ZixRing*          ctr_ring;     ///< #CTR> lines from the process thread, printed by ctr_thread
+  ZixSem            ctr_sem;      ///< Posted when ctr_ring has data (or to end ctr_thread)
+  pthread_t         ctr_thread;   ///< Prints what the process thread queues in ctr_ring
+  bool              ctr_running;  ///< ctr_thread was started
+  volatile bool     ctr_exit;     ///< ctr_thread ends after its next wake-up
+  uint32_t          ctr_dropped;  ///< #CTR> lines dropped (ctr_ring full), process thread only
   void*             ui_event_buf; ///< Buffer for reading UI port events
   JalvWorker*       worker;       ///< Worker thread implementation
   JalvWorker*       state_worker; ///< Synchronous worker for state restore
@@ -238,6 +245,22 @@ jalv_run(Jalv* jalv, uint32_t nframes);
 
 int
 jalv_update(Jalv* jalv);
+
+/**
+   Queue a property's value for printing as a #CTR> line (process thread).
+
+   The process thread must not print: ctr_thread prints what is queued here.
+   path: the value as a path (NULL: value is the float value).
+*/
+void
+jalv_queue_ctr(Jalv* jalv, const ControlID* control, float value, const char* path);
+
+/// Start / stop the thread that prints the process thread's #CTR> lines
+void
+jalv_ctr_thread_start(Jalv* jalv);
+
+void
+jalv_ctr_thread_stop(Jalv* jalv);
 
 //-----------------------------------------------------------------------------
 // Console

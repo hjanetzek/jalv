@@ -364,13 +364,14 @@ jack_process_cb(jack_nframes_t nframes, void* data)
               if (control) {
               	if (value->type == jalv->forge.Path) {
               	  const LV2_Atom* apath = value + 1;
-                  jalv_print_control_path(jalv, control, (const char *)(apath));
+                  jalv_queue_ctr(jalv, control, 0.0f, (const char *)(apath));
               	} else {
       		      const double fvalue = get_atom_double(jalv, value->size, value->type, value + 1);
 			      //printf("GOT PATCH SET! key=%d => %f\n", key, fvalue);
                   control->fval =  (float)fvalue;
-                  // Print property parameter float value
-                  jalv_print_control(jalv, control, fvalue);
+                  // Print property parameter float value (ctr_thread prints it: no
+                  // printf in the realtime thread)
+                  jalv_queue_ctr(jalv, control, (float)fvalue, NULL);
                   //printf("%s = %f\n", lilv_node_as_string(control->symbol), fvalue);
                 }
 			  }
