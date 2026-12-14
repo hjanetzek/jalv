@@ -1,0 +1,10 @@
+# Copyright 2026 Hannes Janetzek
+# SPDX-License-Identifier: ISC
+
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:jalv-test:tpi-probe>
+	a lv2:Plugin ;
+	lv2:binary <tpi_probe@LIB_EXT@> ;
+	rdfs:seeAlso <tpi-probe.ttl> .

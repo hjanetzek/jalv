@@ -54,3 +54,7 @@ foreach test_name : ['test_tpi_ring', 'test_tpi_time']
     timeout: 120,
   )
 endforeach
+
+# The test plugin of the timed automation, for the end-to-end test
+# (test_automation_e2e.py, run by hand or by the VM scripts: it needs a JACK server)
+subdir('tpi-probe.lv2')
