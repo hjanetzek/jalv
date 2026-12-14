@@ -32,6 +32,8 @@ typedef struct {
   int      non_interactive; ///< Do not listen for commands on stdin
   char*    ui_uri;          ///< URI of UI to load
   int      unset_default;   ///< Unset controls are defaulted when loading preset
+  int      automation_fd;   ///< Timed automation area (tpi.h) as an inherited fd, 0: none
+  char*    automation_shm;  ///< Timed automation area as a POSIX shared memory name
 } JalvOptions;
 
 JALV_END_DECLS

@@ -8,7 +8,7 @@ project('jalv', ['c', 'cpp'],
         default_options: [
           'b_ndebug=if-release',
           'buildtype=release',
-          'c_std=c99',
+          'c_std=c11',
           'cpp_std=c++14',
         ])
 
@@ -40,6 +40,9 @@ endif
 #######################
 
 m_dep = cc.find_library('m', required: false)
+
+# shm_open() (--automation-shm): in librt with older glibc
+rt_dep = cc.find_library('rt', required: false)
 
 thread_dep = dependency('threads')
 
@@ -268,6 +271,7 @@ endif
 ############
 
 sources = backend_sources + files(
+  'src/automation.c',
   'src/control.c',
   'src/jalv.c',
   'src/log.c',
@@ -281,6 +285,7 @@ common_dependencies = [
   backend_dep,
   lilv_dep,
   m_dep,
+  rt_dep,
   serd_dep,
   sratom_dep,
   suil_dep,

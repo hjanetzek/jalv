@@ -129,6 +129,7 @@ struct JalvImpl {
   JalvFeatures        features;
   const LV2_Feature** feature_list;
   bool                unset_default;   ///< Set unused to default when loading preset
+  struct JalvAutomationImpl* automation; ///< Timed automation (automation.h), or NULL; atomic
 };
 
 char*

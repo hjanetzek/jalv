@@ -354,6 +354,20 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
      &opts->name_exact,
      "Exit if the requested JACK client name is taken",
      NULL},
+    {"automation-fd",
+     0,
+     0,
+     G_OPTION_ARG_INT,
+     &opts->automation_fd,
+     "Timed automation area (tpi.h): an inherited file descriptor",
+     "FD"},
+    {"automation-shm",
+     0,
+     0,
+     G_OPTION_ARG_STRING,
+     &opts->automation_shm,
+     "Timed automation area: a POSIX shared memory object",
+     "NAME"},
     {0, 0, 0, G_OPTION_ARG_NONE, 0, 0, 0}};
 
   GError*   error = NULL;

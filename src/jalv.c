@@ -3,6 +3,7 @@
 
 #define _GNU_SOURCE
 
+#include "automation.h"
 #include "backend.h"
 #include "control.h"
 #include "frontend.h"
@@ -1767,6 +1768,10 @@ jalv_open(Jalv* const jalv, int* argc, char*** argv)
   jalv->request_update = true;
   */
 
+  // Timed automation from an area the host made (--automation-fd / --automation-shm):
+  // prints "#AUT> ready ..." before the prompt
+  jalv_automation_open(jalv);
+
   // Activate plugin
   lilv_instance_activate(jalv->instance);
 
@@ -1794,6 +1799,9 @@ jalv_stop(Jalv* const jalv)
 
   // Print what the process thread queued last, and end the print thread
   jalv_ctr_thread_stop(jalv);
+
+  // The process thread is gone: the automation area too
+  jalv_automation_close(jalv);
 
   // Terminate the worker
   jalv_worker_exit(jalv->worker);
@@ -2047,6 +2055,8 @@ jalv_process_command(Jalv* jalv, const char* cmd)
       if (jalv_frontend_show_ui(jalv, show)) {
         fprintf(stderr, "error: no UI window\n");
       }
+    } else if (jalv_automation_command(jalv, cmd)) {
+      // Timed automation: at/ramp/release, automation stats
     } else if (strcmp(cmd, "help\n") == 0) {
 		fprintf(stdout,
 		        "Commands:\n"
@@ -2068,7 +2078,15 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 		        "  set SYMBOL VALUE  Set control value by symbol\n"
 		        "  ui show|hide|toggle\n"
 		        "                    Show or hide the UI window (GTK, see --hide-ui)\n"
-		        "  SYMBOL = VALUE    Set control value by symbol\n");
+		        "  SYMBOL = VALUE    Set control value by symbol\n"
+		        "  at T set INDEX VALUE\n"
+		        "                    Set a control at time T (timed automation):\n"
+		        "                    T is CLOCK_MONOTONIC us, +us from now or @frames\n"
+		        "  ramp INDEX VALUE DUR [at T] [log]\n"
+		        "                    Ramp a control to VALUE in DUR us (from T, else now)\n"
+		        "  release INDEX [at T]\n"
+		        "                    End a control's automation (it keeps its value)\n"
+		        "  automation stats  Print the automation counters (#AUT> stats ...)\n");
 	} else if (strcmp(cmd, "\n") == 0) {
 		// Prompt again if just pressed enter
 	} else {

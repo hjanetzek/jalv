@@ -3,6 +3,8 @@
 
 #include "backend.h"
 
+#include "automation.h"
+
 #include "frontend.h"
 #include "jalv_config.h"
 #include "jalv_internal.h"
@@ -19,6 +21,7 @@
 #include "lv2/atom/atom.h"
 #include "lv2/atom/forge.h"
 #include "lv2/urid/urid.h"
+#include "tpi.h"
 #include "zix/sem.h"
 
 #include <jack/jack.h>
@@ -215,6 +218,29 @@ jack_process_cb(jack_nframes_t nframes, void* data)
     break;
   }
 
+  // Timed automation: the records due in this cycle (control port values, and the
+  // properties' patch:Set events merged into the control input below)
+  uint32_t                   n_aut_events = 0U;
+  const JalvAutomationEvent* aut_events   = NULL;
+  if (__atomic_load_n(&jalv->automation, __ATOMIC_ACQUIRE)) {
+    jack_nframes_t f0      = 0;
+    jack_time_t    t0_jack = 0;
+    jack_time_t    t1_jack = 0;
+    float          period  = 0.0f;
+    // MONOTONIC - JACK clock, read together: JACK's clock is MONOTONIC_RAW with jackd2
+    const int64_t     mono_now = jalv_monotonic_us();
+    const jack_time_t jack_now = jack_get_time();
+    if (jack_get_cycle_times(client, &f0, &t0_jack, &t1_jack, &period)) {
+      // No cycle times (old JACK): the cycle start from the frames since it
+      f0      = jack_last_frame_time(client);
+      t0_jack = jack_now - (jack_time_t)((double)jack_frames_since_cycle_start(client) *
+                                         1e6 / jalv->sample_rate);
+    }
+    jalv_automation_run(
+      jalv, f0, tpi_jack_to_mono(t0_jack, mono_now, jack_now), nframes);
+    aut_events = jalv_automation_events(jalv, &n_aut_events);
+  }
+
   // Prepare port buffers
   for (uint32_t p = 0; p < jalv->num_ports; ++p) {
     struct Port* port = &jalv->ports[p];
@@ -247,14 +273,38 @@ jack_process_cb(jack_nframes_t nframes, void* data)
           &iter, 0, 0, get.atom.type, get.atom.size, LV2_ATOM_BODY_CONST(&get));
       }
 
+      // Automation events go to the control input, in time order with the MIDI events
+      const bool aut_port = p == jalv->control_in && n_aut_events;
+      uint32_t   aut_i    = 0U;
+      uint8_t    aut_buf[JALV_AUTOMATION_ATOM_SIZE];
+
       if (port->sys_port) {
         // Write Jack MIDI input
         void* buf = jack_port_get_buffer(port->sys_port, nframes);
         for (uint32_t i = 0; i < jack_midi_get_event_count(buf); ++i) {
           jack_midi_event_t ev;
           jack_midi_event_get(&ev, buf, i);
+          for (; aut_port && aut_i < n_aut_events &&
+                 aut_events[aut_i].frame <= ev.time;
+               ++aut_i) {
+            const LV2_Atom* const a =
+              jalv_automation_forge(jalv, &aut_events[aut_i], aut_buf);
+            if (a) {
+              lv2_evbuf_write(&iter, aut_events[aut_i].frame, 0, a->type, a->size,
+                              LV2_ATOM_BODY_CONST(a));
+            }
+          }
           lv2_evbuf_write(
             &iter, ev.time, 0, jalv->urids.midi_MidiEvent, ev.size, ev.buffer);
+        }
+      }
+
+      for (; aut_port && aut_i < n_aut_events; ++aut_i) {
+        const LV2_Atom* const a =
+          jalv_automation_forge(jalv, &aut_events[aut_i], aut_buf);
+        if (a) {
+          lv2_evbuf_write(&iter, aut_events[aut_i].frame, 0, a->type, a->size,
+                          LV2_ATOM_BODY_CONST(a));
         }
       }
     } else if (port->type == TYPE_EVENT) {
@@ -310,6 +360,11 @@ jack_process_cb(jack_nframes_t nframes, void* data)
       jalv->bypass = 1;
     else if (jalv->bypass == 3)
       jalv->bypass = 0;
+  }
+
+  // Automated control ports follow in the UI
+  if (send_ui_updates) {
+    jalv_automation_update_ui(jalv);
   }
 
   // Deliver MIDI output and UI events
@@ -370,8 +425,11 @@ jack_process_cb(jack_nframes_t nframes, void* data)
 			      //printf("GOT PATCH SET! key=%d => %f\n", key, fvalue);
                   control->fval =  (float)fvalue;
                   // Print property parameter float value (ctr_thread prints it: no
-                  // printf in the realtime thread)
-                  jalv_queue_ctr(jalv, control, (float)fvalue, NULL);
+                  // printf in the realtime thread), unless it is automated: then it
+                  // is the echo of an automated value
+                  if (!jalv_automation_suppresses_echo(jalv, control->control_index)) {
+                    jalv_queue_ctr(jalv, control, (float)fvalue, NULL);
+                  }
                   //printf("%s = %f\n", lilv_node_as_string(control->symbol), fvalue);
                 }
 			  }

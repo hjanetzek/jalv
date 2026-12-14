@@ -58,6 +58,17 @@ Print trace messages from plugin
 \fB\-x\fR
 Use only exact Jack client name, and exit if it is taken
 
+.TP
+\fB\-\-automation\-fd FD\fR
+Timed automation: read timed and ramped control values from the shared memory
+area (the format of src/tpi.h) the inherited file descriptor FD refers to (a
+memfd). Prints "#AUT> ready v1 N" (N controls) before the prompt, or
+"#AUT> error ...". Automated controls get no #CTR> echo.
+
+.TP
+\fB\-\-automation\-shm NAME\fR
+Timed automation from the POSIX shared memory object NAME (shm_open).
+
 .SH COMMANDS
 
 The Jalv prompt supports several commands for interactive control:
@@ -70,6 +81,14 @@ The Jalv prompt supports several commands for interactive control:
   \fBset INDEX VALUE\fR   Set control value by port index
   \fBset SYMBOL VALUE\fR  Set control value by symbol
   \fBSYMBOL = VALUE\fR    Set control value by symbol
+  \fBat T set INDEX VALUE\fR
+                    Set a control at time T (timed automation): T is
+                    CLOCK_MONOTONIC us, +us from now, or @frames (JACK frame time)
+  \fBramp INDEX VALUE DUR [at T] [log]\fR
+                    Ramp a control to VALUE within DUR us, from T (else now)
+  \fBrelease INDEX [at T]\fR
+                    End a control's automation (it keeps its value)
+  \fBautomation stats\fR  Print the automation counters (#AUT> stats ...)
 
 .SH "SEE ALSO"
 .BR jalv.gtk3(1),

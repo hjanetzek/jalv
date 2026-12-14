@@ -53,7 +53,11 @@ print_usage(const char* name, bool error)
           "  -t           Print trace messages from plugin\n"
           "  -U URI       Load the UI with the given URI\n"
           "  -V           Display version information and exit\n"
-          "  -x           Exit if the requested JACK client name is taken.\n");
+          "  -x           Exit if the requested JACK client name is taken.\n"
+          "  --automation-fd FD\n"
+          "               Timed automation area (tpi.h): an inherited file descriptor\n"
+          "  --automation-shm NAME\n"
+          "               Timed automation area: a POSIX shared memory object\n");
   return error ? 1 : 0;
 }
 
@@ -102,6 +106,25 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
   opts->show_hidden = true;
 
   for (; a < *argc && (*argv)[a][0] == '-'; ++a) {
+    if (!strcmp((*argv)[a], "--automation-fd") ||
+        !strcmp((*argv)[a], "--automation-shm")) {
+      if (++a == *argc) {
+        fprintf(stderr, "Missing argument for %s\n", (*argv)[a - 1]);
+        return 1;
+      }
+      if ((*argv)[a - 1][13] == 'f') {
+        opts->automation_fd = atoi((*argv)[a]);
+        if (opts->automation_fd <= 0) {
+          fprintf(stderr, "Bad file descriptor for --automation-fd\n");
+          return 1;
+        }
+      } else {
+        free(opts->automation_shm);
+        opts->automation_shm = jalv_strdup((*argv)[a]);
+      }
+      continue;
+    }
+
     if ((*argv)[a][1] == 'h') {
       return print_usage((*argv)[0], true);
     }
