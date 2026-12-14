@@ -339,18 +339,19 @@ apply_record(Jalv* const            jalv,
     }
     t->log    = (ev->flags & TPI_LOG) != 0;
     t->active = true;
-    if (is_prop && t->a1 == t->a0) {
-      // A step: its patch:Set at its frame (within the cycle)
-      add_event(aut, frame < 0 ? 0U : (uint32_t)frame, ev->target, ev->value);
-      t->sent       = ev->value;
-      t->sent_valid = true;
-    } else if (is_prop && frame < 0) {
-      // A late ramp: where it is by now, at the cycle start (on time, the next cycle's
-      // start is its first patch:Set)
-      t->sent       = segment_value(t, aut->abs_f0);
-      t->sent_valid = true;
-      add_event(aut, 0U, ev->target, t->sent);
+    if (t->a1 == t->a0) {
+      // A step: a property's patch:Set at its frame, a port's value in this block
+      // (from its start: the block its time falls in)
+      if (is_prop) {
+        add_event(aut, frame < 0 ? 0U : (uint32_t)frame, ev->target, ev->value);
+        t->sent       = ev->value;
+        t->sent_valid = true;
+      } else {
+        jalv->ports[control->index].control = ev->value;
+      }
     }
+    // A ramp starts from where the target is at its start, and is sampled at the
+    // block starts from then on (a late one at this block's start, by now)
     break;
   case TPI_RELEASE:
     if (t->active) {
@@ -368,6 +369,30 @@ apply_record(Jalv* const            jalv,
 
   if (t->active) {
     t->hold_until = INT64_MAX;
+  }
+}
+
+/// The automated targets' values at the cycle start: control ports set, ramping
+/// properties a patch:Set at frame 0 (if their value changed)
+static void
+sample_segments(Jalv* const jalv, JalvAutomation* const aut)
+{
+  for (uint32_t i = 0U; i < aut->n_targets; ++i) {
+    Target* const t = &aut->targets[i];
+    if (!t->active) {
+      continue;
+    }
+    const ControlID* const control = jalv->controls.controls[i];
+    if (control->type == PORT) {
+      jalv->ports[control->index].control = segment_value(t, aut->abs_f0);
+    } else if (t->a1 > t->a0 && aut->abs_f0 > t->a0) {
+      const float v = segment_value(t, aut->abs_f0);
+      if (!t->sent_valid || v != t->sent) {
+        add_event(aut, 0U, i, v);
+        t->sent       = v;
+        t->sent_valid = true;
+      }
+    }
   }
 }
 
@@ -408,28 +433,21 @@ jalv_automation_run(Jalv* const    jalv,
   ++aut->cycles;
   atomic_fetch_add_explicit(&aut->hdr->reader_alive, 1U, memory_order_relaxed);
 
-  // Properties ramping since an earlier cycle: their value at this cycle's start first
-  for (uint32_t i = 0U; i < aut->n_targets; ++i) {
-    Target* const t = &aut->targets[i];
-    if (t->active && t->a1 > t->a0 && aut->abs_f0 > t->a0 &&
-        jalv->controls.controls[i]->type == PROPERTY) {
-      const float v = segment_value(t, aut->abs_f0);
-      if (!t->sent_valid || v != t->sent) {
-        add_event(aut, 0U, i, v);
-        t->sent       = v;
-        t->sent_valid = true;
-      }
-    }
-  }
-
-  // The records due in this cycle, merged by time
-  const tpi_cycle cycle = {f0, nframes, t0_us, jalv->sample_rate};
+  // The records due in this cycle, merged by time: first those due at or before its
+  // start (late, ASAP), then the segments are sampled at the start, then the records
+  // due within the cycle (a ramp starting there must not move the value at the start)
+  const tpi_cycle cycle   = {f0, nframes, t0_us, jalv->sample_rate};
+  bool            sampled = false;
   for (uint32_t n = 0U; n < MAX_RECORDS_PER_CYCLE; ++n) {
     if (aut->n_events >= MAX_EVENTS) {
       break; // the rest in the next cycle
     }
     int64_t   frame = 0;
     const int slot  = tpi_next_due(aut->views, TPI_WRITERS, &cycle, &frame);
+    if (!sampled && (slot < 0 || frame > 0)) {
+      sample_segments(jalv, aut);
+      sampled = true;
+    }
     if (slot < 0) {
       break;
     }
@@ -447,14 +465,8 @@ jalv_automation_run(Jalv* const    jalv,
     apply_record(jalv, aut, &ev, frame, nframes);
     atomic_fetch_add_explicit(&ring->applied, 1U, memory_order_relaxed);
   }
-
-  // Control ports: their value at the cycle start
-  for (uint32_t i = 0U; i < aut->n_targets; ++i) {
-    const Target* const t = &aut->targets[i];
-    if (t->active && jalv->controls.controls[i]->type == PORT) {
-      jalv->ports[jalv->controls.controls[i]->index].control =
-        segment_value(t, aut->abs_f0);
-    }
+  if (!sampled) {
+    sample_segments(jalv, aut);
   }
 
   sort_events(aut);
