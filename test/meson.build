@@ -38,3 +38,19 @@ test(
     dependencies: [zix_dep],
   ),
 )
+
+# Timed parameter input (src/tpi.h): rings and time mapping, plain C11
+foreach test_name : ['test_tpi_ring', 'test_tpi_time']
+  test(
+    test_name,
+    executable(
+      test_name,
+      files(test_name + '.c'),
+      c_args: ['-std=c11', '-D_POSIX_C_SOURCE=200809L'],
+      dependencies: [m_dep, thread_dep],
+      include_directories: include_directories('../src'),
+    ),
+    suite: 'unit',
+    timeout: 120,
+  )
+endforeach
