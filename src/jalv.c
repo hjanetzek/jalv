@@ -229,6 +229,7 @@ create_port(Jalv* jalv, uint32_t port_index, float default_value)
   port->control_index = -1;
   port->mon_value = 0.0f;
   port->mon_valid = false;
+  port->reports_latency = false;
 
   const bool optional = lilv_port_has_property(
     jalv->plugin, port->lilv_port, jalv->nodes.lv2_connectionOptional);
@@ -254,6 +255,12 @@ create_port(Jalv* jalv, uint32_t port_index, float default_value)
         jalv->plugin, port->lilv_port, jalv->nodes.lv2_ControlPort)) {
     port->type    = TYPE_CONTROL;
     port->defval = isnan(default_value) ? 0.0f : default_value;
+    // The process callback checks this for every output control port in every cycle: a lilv
+    // query there (a sord search) is no call for the realtime thread
+    port->reports_latency =
+      port->flow == FLOW_OUTPUT &&
+      lilv_port_has_property(
+        jalv->plugin, port->lilv_port, jalv->nodes.lv2_reportsLatency);
     port->control = port->defval;
     if (!hidden) {
       add_control(&jalv->controls,

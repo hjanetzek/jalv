@@ -317,8 +317,7 @@ jack_process_cb(jack_nframes_t nframes, void* data)
     struct Port* const port = &jalv->ports[p];
     if (port->flow != FLOW_OUTPUT) continue;
     if (port->type == TYPE_CONTROL) {
-      if (lilv_port_has_property(
-          jalv->plugin, port->lilv_port, jalv->nodes.lv2_reportsLatency)) {
+      if (port->reports_latency) {
         if (jalv->plugin_latency != port->control) {
           jalv->plugin_latency = port->control;
           jack_recompute_total_latencies(client);

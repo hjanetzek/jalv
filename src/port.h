@@ -34,6 +34,7 @@ struct Port {
   int32_t         control_index; ///< Its control in jalv->controls, or -1 (none: not a control, or notOnGUI)
   float           mon_value; ///< For output control ports: the value last printed (-p)
   bool            mon_valid; ///< For output control ports: mon_value has been printed
+  bool            reports_latency; ///< Output control port with lv2:reportsLatency (looked up once, not per cycle)
 };
 
 JALV_END_DECLS
