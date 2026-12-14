@@ -1825,17 +1825,17 @@ jalv_process_command(Jalv* jalv, const char* cmd)
 	} else if (strcmp(cmd, "presets\n") == 0) {
 		jalv_unload_presets(jalv);
 		jalv_load_presets(jalv, jalv_print_preset, NULL);
-	} else if (sscanf(cmd, "preset %1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
+	} else if (strncmp(cmd, "preset ", 7) == 0 && sscanf(cmd + 7, "%1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
 		jalv_command_load_preset(jalv, sym);
 		update_ui_title(jalv);
 		//jalv_print_ports(jalv, true, false);
-	} else if (sscanf(cmd, "presetd %1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
+	} else if (strncmp(cmd, "presetd ", 8) == 0 && sscanf(cmd + 8, "%1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
 		jalv->unset_default = true;
 		jalv_command_load_preset(jalv, sym);
 		update_ui_title(jalv);
 		//jalv_print_ports(jalv, true, false);
 		jalv->unset_default = jalv->opts.unset_default;
-	} else if (sscanf(cmd, "presetn %1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
+	} else if (strncmp(cmd, "presetn ", 8) == 0 && sscanf(cmd + 8, "%1023[-a-zA-Z0-9_:/.%%#]", sym) == 1) {
 		jalv->unset_default = false;
 		jalv_command_load_preset(jalv, sym);
 		update_ui_title(jalv);
@@ -1903,12 +1903,17 @@ static void
 cli_preload_preset(Jalv* jalv, const char* line)
 {
 	char uri[1024];
-	if (sscanf(line, "preset %1023[-a-zA-Z0-9_:/.%%#]", uri) == 1 ||
-	    sscanf(line, "presetd %1023[-a-zA-Z0-9_:/.%%#]", uri) == 1 ||
-	    sscanf(line, "presetn %1023[-a-zA-Z0-9_:/.%%#]", uri) == 1) {
+	// The command word must end with a space: a space in a scanf format also matches none, so
+	// "preset %s" alone read the control set "presets=55" (a port named "presets") as the
+	// preset "s", whose node is NULL: lilv_world_load_resource() crashed on it.
+	if ((strncmp(line, "preset ", 7) == 0 && sscanf(line + 7, "%1023[-a-zA-Z0-9_:/.%%#]", uri) == 1) ||
+	    (strncmp(line, "presetd ", 8) == 0 && sscanf(line + 8, "%1023[-a-zA-Z0-9_:/.%%#]", uri) == 1) ||
+	    (strncmp(line, "presetn ", 8) == 0 && sscanf(line + 8, "%1023[-a-zA-Z0-9_:/.%%#]", uri) == 1)) {
 		LilvNode* preset = lilv_new_uri(jalv->world, uri);
-		lilv_world_load_resource(jalv->world, preset);
-		lilv_node_free(preset);
+		if (preset) {
+			lilv_world_load_resource(jalv->world, preset);
+			lilv_node_free(preset);
+		}
 	}
 }
 

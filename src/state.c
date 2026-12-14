@@ -387,6 +387,10 @@ void
 jalv_command_load_preset(Jalv* jalv, char* sym)
 {
 	LilvNode* preset = lilv_new_uri(jalv->world, sym);
+	if (!preset) {
+		jalv_log(JALV_LOG_ERR, "Invalid preset URI <%s>\n", sym);
+		return;
+	}
 	lilv_world_load_resource(jalv->world, preset);
 	jalv_apply_preset(jalv, preset);
 	lilv_node_free(preset);
