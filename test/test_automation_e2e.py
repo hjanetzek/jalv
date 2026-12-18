@@ -14,6 +14,13 @@ It writes SET, RAMP and RELEASE records (frame-stamped and CLOCK_MONOTONIC) and
 automated values have no #CTR> echo, that the plain command line still works,
 the #AUT> lines, and xruns.
 
+The order port (--automation-order): a writer that is a JACK client of its own
+(as a native modulation renderer) stamps a SET with its own cycle's first frame
+in every cycle. Connected to jalv's automation_in, it runs before jalv and the
+plugin sees each value in the same cycle (0 frames late, nothing late in the
+ring); not connected, it stamps one period ahead and the plugin sees each value
+exactly one period later.
+
 Needs: JACK-Client (python3 -m jack), a JACK server (jackd2 or pipewire-jack).
 The area is written from Python (mmap + struct), which relies on the x86
 memory order (stores are not reordered): run it on x86-64.
@@ -159,13 +166,38 @@ class Recorder:
         return [(f0, n, c[0], p[0]) for f0, n, c, p in self.cycles if start <= f0 < end]
 
 
+class OrderWriter:
+    """A JACK client writing a frame-stamped SET of the control "ctl" in every cycle: the
+    value is its cycle's first frame (mod 2^24, exact as a float), due at that frame plus
+    delay. Its output order_out carries zeros, for jalv's order port"""
+
+    def __init__(self, area, slot=1, name="tpi-order"):
+        self.area = area
+        self.slot = slot
+        self.delay = 0
+        self.active = False
+        self.client = jack.Client(name, no_start_server=True)
+        self.port = self.client.outports.register("order_out")
+        self.client.set_process_callback(self.process)
+
+    def process(self, frames):
+        buf = self.port.get_buffer()
+        buf[:] = bytes(len(buf))
+        if self.active:
+            f0 = self.client.last_frame_time
+            self.area.write(self.slot, [(TPI_SET, TPI_FRAMES, CTL, float(f0 & 0xFFFFFF), 0,
+                                         (f0 + self.delay) & 0xFFFFFFFF, 0)])
+
+
 class Jalv:
-    def __init__(self, path, area, name="tpi-probe"):
+    def __init__(self, path, area, name="tpi-probe", order=False):
         args = [path, "-n", name]
         pass_fds = ()
         if area is not None:
             args += ["--automation-fd", str(area.fd)]
             pass_fds = (area.fd,)
+        if order:
+            args.append("--automation-order")
         args.append("urn:jalv-test:tpi-probe")
         self.proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, bufsize=1, pass_fds=pass_fds)
@@ -420,9 +452,69 @@ def run(args):
     checks.check("plain jalv: set and controls", any(l.startswith("#CTR> 0#ctl=3.0") for l in out), str(out[:3]))
     jalv.stop()
 
+    # 9. The order port: a writer client stamping its own cycle's frames
+    run_order(args, checks, summary)
+
     summary["checks"] = checks.results
     summary["ok"] = checks.ok
     return summary
+
+
+def run_order(args, checks, summary):
+    """--automation-order: the order port, and the latency of a same-cycle writer with and
+    without its connection (stamped one period ahead without)"""
+    area = Area()
+    jalv = Jalv(args.jalv, area, name="tpi-probe-order", order=True)
+    port = f"{jalv.jack_name}:automation_in"
+    checks.check("#AUT> order line", f"#AUT> order {port}" in jalv.start_output,
+                 str([l for l in jalv.start_output if l.startswith("#AUT>")]))
+    rec = Recorder("tpi-e2e-order")
+    writer = OrderWriter(area)
+    ports = rec.client.get_ports(f"^{jalv.jack_name}:automation_in$")
+    checks.check("automation_in is an audio input", len(ports) == 1 and ports[0].is_audio and ports[0].is_input,
+                 str(ports))
+    try:
+        prop = jack.get_property(ports[0].uuid, "http://jackaudio.org/metadata/signal-type") if ports else None
+    except Exception as e:
+        prop = e
+    checks.check("automation_in has signal-type order", prop is not None and not isinstance(prop, Exception)
+                 and prop[0] == b"order", str(prop))
+    rec.client.activate()
+    writer.client.activate()
+    rec.client.connect(f"{jalv.jack_name}:ctl_out", f"{rec.client.name}:ctl_in")
+    bs = rec.client.blocksize
+    order = {}
+    for label, connected, delay in (("edge", True, 0), ("no_edge", False, bs)):
+        if connected:
+            writer.client.connect(f"{writer.client.name}:order_out", port)
+        writer.delay = delay
+        late0 = area.ring(1, "late")
+        writer.active = True
+        time.sleep(0.3)
+        rec.cycles = []
+        rec.recording = True
+        time.sleep(args.order_seconds)
+        rec.recording = False
+        writer.active = False
+        time.sleep(0.1)
+        late = area.ring(1, "late") - late0
+        hist = {}
+        for f0, n, ctl, _ in rec.cycles:
+            lat = ((f0 & 0xFFFFFF) - int(ctl[0])) % (1 << 24)
+            hist[lat] = hist.get(lat, 0) + 1
+        order[label] = {"blocks": len(rec.cycles), "latency_frames_histogram": hist, "late": late}
+        expected = 0 if connected else bs
+        checks.check(f"order port, {'connected' if connected else 'not connected (+1 period)'}: "
+                     f"every block {expected} frames late, no late records",
+                     hist and set(hist) == {expected} and late == 0, f"{hist}, late {late}")
+        if connected:
+            writer.client.disconnect(f"{writer.client.name}:order_out", port)
+    summary["order"] = order
+    for c in (writer.client, rec.client):
+        c.deactivate()
+        c.close()
+    jalv.stop()
+    checks.check("jalv with --automation-order exits cleanly", jalv.proc.returncode == 0, str(jalv.proc.returncode))
 
 
 def main():
@@ -431,6 +523,8 @@ def main():
     parser.add_argument("--server", default=os.environ.get("TPI_SERVER", "unknown"),
                         help="a label for the summary (jackd2, pipewire-jack)")
     parser.add_argument("--repeat", type=int, default=10)
+    parser.add_argument("--order-seconds", type=float, default=3.0,
+                        help="recording time per order-port case")
     parser.add_argument("--jackd-log", help="jackd2's output: count the xruns jalv caused (not the recorder's)")
     parser.add_argument("--json", help="write the summary to this file")
     args = parser.parse_args()
