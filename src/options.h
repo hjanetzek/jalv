@@ -35,6 +35,7 @@ typedef struct {
   int      automation_fd;   ///< Timed automation area (tpi.h) as an inherited fd, 0: none
   char*    automation_shm;  ///< Timed automation area as a POSIX shared memory name
   int      jack_metadata;   ///< Set JACK port metadata (order, pretty name, CV type)
+  int      automation_order; ///< Register the order port automation_in (no data)
 } JalvOptions;
 
 JALV_END_DECLS

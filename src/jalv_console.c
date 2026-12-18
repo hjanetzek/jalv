@@ -59,7 +59,10 @@ print_usage(const char* name, bool error)
           "  --automation-shm NAME\n"
           "               Timed automation area: a POSIX shared memory object\n"
           "  --jack-metadata\n"
-          "               Set JACK port metadata (order, pretty name, CV signal type)\n");
+          "               Set JACK port metadata (order, pretty name, CV signal type)\n"
+          "  --automation-order\n"
+          "               Register the order port automation_in (no data): a writer\n"
+          "               of the automation area connected to it runs first\n");
   return error ? 1 : 0;
 }
 
@@ -108,6 +111,11 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
   opts->show_hidden = true;
 
   for (; a < *argc && (*argv)[a][0] == '-'; ++a) {
+    if (!strcmp((*argv)[a], "--automation-order")) {
+      opts->automation_order = 1;
+      continue;
+    }
+
     if (!strcmp((*argv)[a], "--automation-fd") ||
         !strcmp((*argv)[a], "--automation-shm")) {
       if (++a == *argc) {

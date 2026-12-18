@@ -1772,6 +1772,17 @@ jalv_open(Jalv* const jalv, int* argc, char*** argv)
   // prints "#AUT> ready ..." before the prompt
   jalv_automation_open(jalv);
 
+  // The order port of the automation (--automation-order): "#AUT> order PORT"
+  if (jalv->opts.automation_order) {
+    const char* const order_port = jalv_backend_register_order_port(jalv);
+    if (order_port) {
+      fprintf(stdout, "#AUT> order %s\n", order_port);
+    } else {
+      fprintf(stdout, "#AUT> error no order port\n");
+    }
+    fflush(stdout);
+  }
+
   // Activate plugin
   lilv_instance_activate(jalv->instance);
 

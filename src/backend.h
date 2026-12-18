@@ -33,6 +33,21 @@ jalv_backend_close(Jalv* jalv);
 void
 jalv_backend_activate_port(Jalv* jalv, uint32_t port_index);
 
+/**
+   Register the order port (--automation-order): an input that carries no data.
+
+   A writer of the automation area that is a client of the same audio graph
+   (a native modulation renderer) connects an output to it, so the graph runs
+   the writer before this plugin in every cycle, and the records the writer
+   stamps with the cycle's own frames are due in the same cycle. The port is
+   never read.
+
+   @return The port's full name, or NULL (no such port in this backend, or
+   its registration failed).
+*/
+const char*
+jalv_backend_register_order_port(Jalv* jalv);
+
 JALV_END_DECLS
 
 #endif // JALV_BACKEND_H

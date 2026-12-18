@@ -204,3 +204,10 @@ jalv_backend_activate_port(Jalv* jalv, uint32_t port_index)
     break;
   }
 }
+
+const char*
+jalv_backend_register_order_port(Jalv* jalv)
+{
+  (void)jalv;
+  return NULL;
+}

@@ -50,6 +50,7 @@
 struct JalvBackendImpl {
   jack_client_t* client;             ///< Jack client
   bool           is_internal_client; ///< Running inside jackd
+  jack_port_t*   order_port;         ///< automation_in (--automation-order), never read
 };
 
 /// Internal Jack client initialization entry point
@@ -680,6 +681,42 @@ jalv_backend_activate_port(Jalv* jalv, uint32_t port_index)
     lilv_node_free(name);
   }
 #endif
+}
+
+const char*
+jalv_backend_register_order_port(Jalv* const jalv)
+{
+  JalvBackend* const backend = jalv->backend;
+  if (!backend || !backend->client) {
+    return NULL;
+  }
+  if (!backend->order_port) {
+    // An audio input (connections between audio ports order the graph on jackd2
+    // and PipeWire alike); the process callback never gets its buffer
+    backend->order_port = jack_port_register(backend->client,
+                                             "automation_in",
+                                             JACK_DEFAULT_AUDIO_TYPE,
+                                             JackPortIsInput,
+                                             0);
+    if (!backend->order_port) {
+      return NULL;
+    }
+#if USE_JACK_METADATA
+    // Not audio: hosts that route audio by port leave it alone
+    const jack_uuid_t uuid = jack_port_uuid(backend->order_port);
+    jack_set_property(backend->client,
+                      uuid,
+                      "http://jackaudio.org/metadata/signal-type",
+                      "order",
+                      "text/plain");
+    jack_set_property(backend->client,
+                      uuid,
+                      JACK_METADATA_PRETTY_NAME,
+                      "Automation order",
+                      "text/plain");
+#endif
+  }
+  return jack_port_name(backend->order_port);
 }
 
 int
