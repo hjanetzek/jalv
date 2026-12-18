@@ -630,7 +630,7 @@ jalv_backend_activate_port(Jalv* jalv, uint32_t port_index)
   case TYPE_CV:
     port->sys_port = jack_port_register(
       client, lilv_node_as_string(sym), JACK_DEFAULT_AUDIO_TYPE, jack_flags, 0);
-    if (port->sys_port) {
+    if (port->sys_port && jalv->opts.jack_metadata) {
       jack_set_property(client,
                         jack_port_uuid(port->sys_port),
                         "http://jackaudio.org/metadata/signal-type",
@@ -654,7 +654,13 @@ jalv_backend_activate_port(Jalv* jalv, uint32_t port_index)
   }
 
 #if USE_JACK_METADATA
-  if (port->sys_port) {
+  // Only if asked for (--jack-metadata): jackd2 (1.9.22) sends every client a notification for each
+  // port with properties that goes away, also clients that are closing, which no longer read
+  // their notifications; when several jalvs close at once (a host replacing its plugins) their
+  // sockets fill and jackd's server thread blocks writing to them until such a client dies. jalvs
+  // then hit their exit timeout in jack_client_close, and the audio and every JACK request stall
+  // (16 jalvs closing together: 2 s or more; with a dead client in the graph tens of seconds)
+  if (port->sys_port && jalv->opts.jack_metadata) {
     // Set port order to index
     char index_str[16];
     snprintf(index_str, sizeof(index_str), "%u", port_index);

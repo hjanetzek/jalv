@@ -57,7 +57,9 @@ print_usage(const char* name, bool error)
           "  --automation-fd FD\n"
           "               Timed automation area (tpi.h): an inherited file descriptor\n"
           "  --automation-shm NAME\n"
-          "               Timed automation area: a POSIX shared memory object\n");
+          "               Timed automation area: a POSIX shared memory object\n"
+          "  --jack-metadata\n"
+          "               Set JACK port metadata (order, pretty name, CV signal type)\n");
   return error ? 1 : 0;
 }
 
@@ -122,6 +124,11 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
         free(opts->automation_shm);
         opts->automation_shm = jalv_strdup((*argv)[a]);
       }
+      continue;
+    }
+
+    if (!strcmp((*argv)[a], "--jack-metadata")) {
+      opts->jack_metadata = true;
       continue;
     }
 

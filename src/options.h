@@ -34,6 +34,7 @@ typedef struct {
   int      unset_default;   ///< Unset controls are defaulted when loading preset
   int      automation_fd;   ///< Timed automation area (tpi.h) as an inherited fd, 0: none
   char*    automation_shm;  ///< Timed automation area as a POSIX shared memory name
+  int      jack_metadata;   ///< Set JACK port metadata (order, pretty name, CV type)
 } JalvOptions;
 
 JALV_END_DECLS

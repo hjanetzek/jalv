@@ -368,6 +368,13 @@ jalv_frontend_init(int* argc, char*** argv, JalvOptions* opts)
      &opts->automation_shm,
      "Timed automation area: a POSIX shared memory object",
      "NAME"},
+    {"jack-metadata",
+     0,
+     0,
+     G_OPTION_ARG_NONE,
+     &opts->jack_metadata,
+     "Set JACK port metadata (order, pretty name, CV signal type)",
+     NULL},
     {0, 0, 0, G_OPTION_ARG_NONE, 0, 0, 0}};
 
   GError*   error = NULL;
