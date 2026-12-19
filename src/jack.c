@@ -702,18 +702,22 @@ jalv_backend_register_order_port(Jalv* const jalv)
       return NULL;
     }
 #if USE_JACK_METADATA
-    // Not audio: hosts that route audio by port leave it alone
-    const jack_uuid_t uuid = jack_port_uuid(backend->order_port);
-    jack_set_property(backend->client,
-                      uuid,
-                      "http://jackaudio.org/metadata/signal-type",
-                      "order",
-                      "text/plain");
-    jack_set_property(backend->client,
-                      uuid,
-                      JACK_METADATA_PRETTY_NAME,
-                      "Automation order",
-                      "text/plain");
+    // Not audio: hosts that route audio by port leave it alone. Only with --jack-metadata, as the
+    // plugin's ports (jackd2's notifications for removed properties stall concurrent closes, see
+    // jalv_backend_activate_port): hosts know the port by its name, automation_in, and "#AUT> order"
+    if (jalv->opts.jack_metadata) {
+      const jack_uuid_t uuid = jack_port_uuid(backend->order_port);
+      jack_set_property(backend->client,
+                        uuid,
+                        "http://jackaudio.org/metadata/signal-type",
+                        "order",
+                        "text/plain");
+      jack_set_property(backend->client,
+                        uuid,
+                        JACK_METADATA_PRETTY_NAME,
+                        "Automation order",
+                        "text/plain");
+    }
 #endif
   }
   return jack_port_name(backend->order_port);

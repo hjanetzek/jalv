@@ -190,8 +190,10 @@ class OrderWriter:
 
 
 class Jalv:
-    def __init__(self, path, area, name="tpi-probe", order=False):
+    def __init__(self, path, area, name="tpi-probe", order=False, metadata=False):
         args = [path, "-n", name]
+        if metadata:
+            args.append("--jack-metadata")
         pass_fds = ()
         if area is not None:
             args += ["--automation-fd", str(area.fd)]
@@ -464,7 +466,8 @@ def run_order(args, checks, summary):
     """--automation-order: the order port, and the latency of a same-cycle writer with and
     without its connection (stamped one period ahead without)"""
     area = Area()
-    jalv = Jalv(args.jalv, area, name="tpi-probe-order", order=True)
+    # (with --jack-metadata: the order port's signal-type, as the plugin's ports, only then)
+    jalv = Jalv(args.jalv, area, name="tpi-probe-order", order=True, metadata=True)
     port = f"{jalv.jack_name}:automation_in"
     checks.check("#AUT> order line", f"#AUT> order {port}" in jalv.start_output,
                  str([l for l in jalv.start_output if l.startswith("#AUT>")]))
